@@ -454,7 +454,7 @@ if barstate.isconfirmed and bar_index > maxBase + 3
             float legRatio   = avgBase > 0 ? effRng / avgBase : 99.0
             float height     = math.abs(prox - dist)
             bool  breaksBase = dir == 1 ? close > prox : close < prox
-            bool  perfectOk   = b >= minBase and b <= maxBase and (not requireLegIn or isLegBar[b + 1]) and height <= maxHeightAtr * atrRef and legRatio >= legVsBase and wickOut <= effRng * legWickPct / 100.0 and (legMinPct <= 0 or effBody / pc * 100.0 >= legMinPct) and (not wickDirOn or (dir == 1 ? upWick >= dnWick : dnWick >= upWick))
+            bool  perfectOk  = b >= minBase and b <= maxBase and (not requireLegIn or isLegBar[b + 1]) and height <= maxHeightAtr * atrRef and legRatio >= legVsBase and wickOut <= effRng * legWickPct / 100.0 and (legMinPct <= 0 or effBody / pc * 100.0 >= legMinPct) and (not wickDirOn or (dir == 1 ? upWick >= dnWick : dnWick >= upWick))
             bool  levelOk    = height <= 3.0 * atrRef
             if height > 0 and breaksBase and (perfectOk or levelOk)
                 // Candles it took to build: the unbroken run of bars stuck inside
