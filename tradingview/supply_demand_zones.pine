@@ -261,18 +261,18 @@ f_trendAllows(int dir) =>
 f_px(float v) =>
     str.tostring(v, format.mintick)
 
-method clearDrawings(Zone this, bool keepBox) =>
+method clearDrawings(Zone zd, bool keepBox) =>
     if not keepBox
-        this.bx.delete()
-    this.lnEntry.delete()
-    this.lnStop.delete()
-    this.lnTarget.delete()
-    this.lbPlan.delete()
-    this.lbEntry.delete()
+        zd.bx.delete()
+    zd.lnEntry.delete()
+    zd.lnStop.delete()
+    zd.lnTarget.delete()
+    zd.lbPlan.delete()
+    zd.lbEntry.delete()
 
 // ───────────────────────────── State ─────────────────────────────
-var array<Candidate> cands   = array.new<Candidate>()
-var array<Zone>      active  = array.new<Zone>()
+var array<Candidate> cands     = array.new<Candidate>()
+var array<Zone>      active    = array.new<Zone>()
 var array<Zone>      doneZones = array.new<Zone>()
 
 var int   nWins   = 0
@@ -288,7 +288,6 @@ bool evStop       = false
 
 // ───────────────────────────── Main logic (bar close only) ─────────────────────────────
 if barstate.isconfirmed and bar_index > maxBase + 3
-
     // 1) Manage existing zones: first touch -> trade (or skip), then stop / target.
     if active.size() > 0
         for i = active.size() - 1 to 0
