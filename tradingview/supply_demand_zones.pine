@@ -1,92 +1,92 @@
 //@version=6
 // =============================================================================
-//  Supply & Demand Zones – Core Strategy  [Entry / Stop / Target]
+//  Supply & Demand Zones – Core Strategy  [Entry / Stop / Take profit]
 // -----------------------------------------------------------------------------
-//  Built from the "Stocks trading strategy" notes (Online Trading Academy core
-//  strategy) plus the trapped-traders rule.
+//  For 5 minute up to daily charts. Built from the "Stocks trading strategy"
+//  notes (Online Trading Academy core strategy) plus the trapped-traders rule.
 //
 //   ZONE SHAPE
 //    • Leg-in -> base -> leg-out. Demand: RBR / DBR. Supply: RBD / DBD.
 //    • Base: 2-5 candles (1 candle between leg-in and leg-out is not a base).
 //      Small-bodied candles and small "progressive" candles both count.
 //    • Tight: the zone is at most N x ATR tall.
-//    • Demand bases have wicks pointing up more than down; supply bases the
-//      other way round.
-//    • Leg-out is a "WOW" candle: range at least N x the average base candle,
+//    • Leg-out is a "WOW" candle: range well above the average base candle,
 //      body at least half of it, no long wick past the close (it closes in
 //      the outer 70%). A gap counts as part of the candle.
 //    • Entry (proximal) = base bodies. Stop goes past the far (distal) wick.
 //
 //   TRAPPED TRADERS
-//    • The breakout must close through an earlier zone on the other side in
-//      fewer candles than that zone took to build: sellers trapped above a
+//    • The breakout must close through an earlier level on the other side in
+//      fewer candles than that level took to build: sellers trapped above a
 //      new demand zone, buyers trapped below a new supply zone.
 //
 //   FRESH AND RECENT ONLY
 //    • A zone is removed the moment price touches it.
 //    • Zones older than the lookback for the timeframe are dropped:
-//      15 min -> 2 weeks, 60 min -> 2 months, daily -> 8 months,
-//      weekly -> 2 years (or a bar count you choose).
+//      5 min -> 1 week, 15 min -> 2 weeks, 30 min -> 1 month,
+//      60 min -> 2 months, 4 hours -> 4 months, daily -> 8 months.
 //
 //   CORE STRATEGY TABLE
 //    • Trend (HTF) x momentum (ITF) x curve location gives Strong buy / Buy /
 //      Buy if profit margin / Wait, and the same for sells, cell for cell as
-//      in the core strategy application chart. Trend uses 3 moving averages
-//      (fast > medium > slow = up) or swing structure.
+//      in the core strategy application chart.
 //
-//   TRADE PLAN
-//    • Entry at the proximal line, stop past the distal line, target 80% of
-//      the way to the nearest opposing fresh zone (fixed R:R when none).
-//    • At least 3:1. "If profit margin" cells need more (default 4:1).
+//   TRADE PLAN (shown for every zone on the chart and in the plan table)
+//    • Entry  : limit order at the proximal line, first touch only.
+//    • Stop   : just past the distal line.
+//    • Take ½ : scale out half the position at 1:1.
+//    • Target : the rest exits 80% of the way to the nearest opposing fresh
+//               zone, or at a fixed R:R when there is none. At least 3:1.
+//    • If the target is not reached, the stop takes you out.
 //
 //   ODDS ENHANCERS (max 13): freshness 3, profit zone 3, strength 2,
 //    time 2, curve 2, trend 1. Hover a plan label to see them.
 //
-//  So the candles stay readable, only the nearest few zones on each side
-//  within N x ATR of price are drawn, and nothing far away is drawn at all.
+//  Only the nearest zones within N x ATR of price are drawn, so the chart does
+//  not zoom out and squash the candles.
 //
 //  For education only. Not financial advice. The scorecard is a rough
 //  simulation: no slippage or commissions, and a bar that touches both stop
 //  and target counts as a loss.
 // =============================================================================
-indicator("Supply & Demand Zones – Core Strategy [Entry/Stop/Target]", shorttitle = "S/D Core Zones", overlay = true, max_boxes_count = 100, max_lines_count = 100, max_labels_count = 500, max_bars_back = 600)
+indicator("Supply & Demand Zones – Core Strategy [Entry/Stop/Take profit]", shorttitle = "S/D Core Zones", overlay = true, max_boxes_count = 100, max_lines_count = 200, max_labels_count = 500, max_bars_back = 600)
 
 // ───────────────────────────── Inputs ─────────────────────────────
 string G_BASE = "1 · Zone shape"
 int    minBase      = input.int(2, "Min base candles", minval = 1, maxval = 6, group = G_BASE, tooltip = "Your notes: 1 candle between leg-in and leg-out is not a base. Ideally 2.")
 int    maxBaseIn    = input.int(5, "Max base candles", minval = 1, maxval = 6, group = G_BASE, tooltip = "Your notes: a good zone is where only a little trading happened.")
 float  baseBodyPct  = input.float(50.0, "Base candle: body < % of range", minval = 5, maxval = 95, step = 5, group = G_BASE)
-float  baseSmallAtr = input.float(0.5, "Small candles count as base too (range ≤ × ATR, 0 = off)", minval = 0.0, step = 0.1, group = G_BASE, tooltip = "Lets a progressive base (small candles stepping one way) count, as in your WLL, LKQ and HST examples.")
+float  baseSmallAtr = input.float(0.6, "Small candles count as base too (range ≤ × ATR, 0 = off)", minval = 0.0, step = 0.1, group = G_BASE, tooltip = "Lets a progressive base (small candles stepping one way) count, as in your WLL, LKQ and HST examples.")
 bool   requireLegIn = input.bool(true, "Require a leg-in candle before the base", group = G_BASE)
-bool   wickDirOn    = input.bool(true, "Base wicks must point toward the breakout", group = G_BASE, tooltip = "Your notes: demand bases have wicks pointing up more than down, supply bases wicks pointing down more than up.")
+bool   wickDirOn    = input.bool(false, "Base wicks must point toward the breakout", group = G_BASE, tooltip = "Your notes: demand bases have wicks pointing up more than down, supply bases wicks pointing down more than up. Off by default because it removes about half of the zones.")
 string proxMode     = input.string("Candle bodies", "Proximal (entry) line from", options = ["Candle bodies", "Wicks"], group = G_BASE)
-float  maxHeightAtr = input.float(2.0, "Max zone height (× ATR)", minval = 0.25, step = 0.25, group = G_BASE, tooltip = "Your notes: all candles, wicks included, should be in a tight range.")
+float  maxHeightAtr = input.float(2.5, "Max zone height (× ATR)", minval = 0.25, step = 0.25, group = G_BASE, tooltip = "Your notes: all candles, wicks included, should be in a tight range.")
 int    atrLen       = input.int(14, "ATR length", minval = 1, group = G_BASE)
 int    maxBase      = math.max(maxBaseIn, minBase)
 
 string G_OUT = "2 · Explosive leg-out"
-float  legVsBase     = input.float(2.0, "Leg-out range ≥ × average base candle", minval = 1.0, step = 0.25, group = G_OUT, tooltip = "Your notes: a VERY expanded range compared to the basing candles, a WOW candle.")
+float  legVsBase     = input.float(1.5, "Leg-out range ≥ × average base candle", minval = 1.0, step = 0.25, group = G_OUT, tooltip = "Your notes: a VERY expanded range compared to the basing candles, a WOW candle. Raise to 2-3 for only the biggest leg-outs.")
 float  legBodyPct    = input.float(50.0, "Leg candle: body ≥ % of range", minval = 5, maxval = 95, step = 5, group = G_OUT)
 float  legWickPct    = input.float(30.0, "Leg-out: wick past the close ≤ % of range", minval = 0, maxval = 100, step = 5, group = G_OUT, tooltip = "Your notes: price should close in the upper (lower) 70% of the range, with no long wick.")
 float  legMinPct     = input.float(0.0, "Leg-out move ≥ % of price (0 = off)", minval = 0.0, step = 0.5, group = G_OUT, tooltip = "Your notes: on stocks the leg-out is usually more than 3% of the price.")
 float  departMult    = input.float(2.0, "Breakout distance (× zone height)", minval = 0.5, step = 0.25, group = G_OUT, tooltip = "How far past the proximal line price must close for the breakout to count.")
 float  departAtr     = input.float(1.0, "Breakout distance, minimum (× ATR)", minval = 0.0, step = 0.25, group = G_OUT)
-int    maxLegOutBars = input.int(10, "Max bars for the breakout", minval = 1, maxval = 30, group = G_OUT, tooltip = "Bars allowed after the base to move away AND break the earlier zone.")
+int    maxLegOutBars = input.int(15, "Max bars for the breakout", minval = 1, maxval = 30, group = G_OUT, tooltip = "Bars allowed after the base to move away AND break the earlier level.")
 
 string G_TRAP = "3 · Trapped traders"
-bool   requireTrap   = input.bool(true, "Breakout must break an earlier opposite zone", group = G_TRAP, tooltip = "Demand: the rally must close above an earlier supply zone, trapping the sellers there.\nSupply: the drop must close below an earlier demand zone, trapping the buyers there.")
-string dwellMode     = input.string("Candles it took to build", "Compare with the earlier zone's", options = ["Candles it took to build", "All candles at its price", "Base candles only"], group = G_TRAP, tooltip = "Candles it took to build: its base plus the bars stuck at that price right before it broke out.\nAll candles at its price: every bar in the lookback that traded inside it. The loosest.\nBase candles only: just its base candles. The strictest.")
+bool   requireTrap   = input.bool(true, "Breakout must break an earlier opposite level", group = G_TRAP, tooltip = "Demand: the rally must close above an earlier supply level, trapping the sellers there.\nSupply: the drop must close below an earlier demand level, trapping the buyers there.")
+string dwellMode     = input.string("Candles it took to build", "Compare with the earlier level's", options = ["Candles it took to build", "All candles at its price", "Base candles only"], group = G_TRAP, tooltip = "Candles it took to build: its base plus the bars stuck at that price right before it broke out.\nAll candles at its price: every bar in the lookback that traded inside it.\nBase candles only: just its base candles. The strictest.")
 float  timeRatio     = input.float(1.0, "Candles to break it must be < that ×", minval = 0.1, maxval = 5.0, step = 0.1, group = G_TRAP)
 int    dwellLookback = input.int(100, "Max candles counted at a price", minval = 5, maxval = 500, group = G_TRAP)
 
 string G_AGE = "4 · How far back zones count"
-string ageMode = input.string("Auto by timeframe", "Zone lookback", options = ["Auto by timeframe", "Bars"], group = G_AGE, tooltip = "Auto, from your notes: 15 min zones for 2 weeks, 60 min for 2 months, daily for 8 months, weekly for 2 years.")
+string ageMode = input.string("Auto by timeframe", "Zone lookback", options = ["Auto by timeframe", "Bars"], group = G_AGE, tooltip = "Auto: 5 min zones for 1 week, 15 min for 2 weeks, 30 min for 1 month, 60 min for 2 months, 4 hours for 4 months, daily for 8 months.")
 int    ageBars = input.int(500, "Bars (when set to Bars)", minval = 20, maxval = 5000, group = G_AGE)
 
 string G_TR = "5 · Core strategy table"
 bool   useTable  = input.bool(true, "Trade only where the core strategy table says buy / sell", group = G_TR, tooltip = "Trend (HTF) × momentum (ITF) × curve location → strong / plain / if profit margin / wait.")
-string htfIn     = input.timeframe("", "Trend timeframe, HTF (empty = auto)", group = G_TR, tooltip = "Auto: 15 min chart → daily, 60 min → weekly, daily → monthly.")
-string itfIn     = input.timeframe("", "Momentum timeframe, ITF (empty = auto)", group = G_TR, tooltip = "Auto: 15 min chart → 60 min, 60 min → 4 hours, daily → weekly.")
+string htfIn     = input.timeframe("", "Trend timeframe, HTF (empty = auto)", group = G_TR, tooltip = "Auto: 5 min chart → 4 hours, 15-30 min → daily, 60 min-4 hours → weekly, daily → monthly.")
+string itfIn     = input.timeframe("", "Momentum timeframe, ITF (empty = auto)", group = G_TR, tooltip = "Auto: 5 min chart → 30 min, 15 min → 60 min, 30 min → 2 hours, 60 min → 4 hours, 4 hours → daily, daily → weekly.")
 string trendMode = input.string("3 moving averages", "Trend method", options = ["3 moving averages", "Market structure"], group = G_TR, tooltip = "3 moving averages: fast > medium > slow is up, fast < medium < slow is down, anything else is sideways.\nMarket structure: higher highs and higher lows is up, lower highs and lower lows is down.")
 int    maFast    = input.int(20, "MAs: fast", minval = 1, group = G_TR, inline = "ma")
 int    maMed     = input.int(50, "medium", minval = 1, group = G_TR, inline = "ma")
@@ -101,6 +101,7 @@ float  tgtPct     = input.float(80.0, "Target at % of the way to the opposing zo
 float  fixedRR    = input.float(3.0, "Fixed R:R (also when there is no opposing zone)", minval = 0.5, step = 0.5, group = G_TP)
 float  minRR      = input.float(3.0, "Minimum R:R", minval = 0.0, step = 0.5, group = G_TP, tooltip = "Your notes: at least 3:1.")
 float  pmRR       = input.float(4.0, "R:R needed in 'if profit margin' cells", minval = 0.0, step = 0.5, group = G_TP)
+bool   scaleOut   = input.bool(true, "Take ½ profit at 1:1", group = G_TP, tooltip = "Your notes: scale out ½ position once the price reaches 1:1. The rest runs to the target or the stop.")
 float  stopBufAtr = input.float(0.10, "Stop buffer past the distal line (× ATR)", minval = 0.0, step = 0.05, group = G_TP)
 int    minScore   = input.int(0, "Minimum odds-enhancer score (0-13)", minval = 0, maxval = 13, group = G_TP)
 
@@ -108,14 +109,14 @@ string G_DISP = "7 · Display"
 color  demandCol   = input.color(#26a69a, "Demand", group = G_DISP, inline = "c1")
 color  supplyCol   = input.color(#ef5350, "Supply", group = G_DISP, inline = "c1")
 color  stopCol     = input.color(#ff9800, "Stop", group = G_DISP, inline = "c2")
-color  targetCol   = input.color(#2962ff, "Target", group = G_DISP, inline = "c2")
+color  targetCol   = input.color(#2962ff, "Take profit", group = G_DISP, inline = "c2")
 int    zoneTransp  = input.int(80, "Zone fill transparency", minval = 0, maxval = 100, group = G_DISP)
-int    maxShown    = input.int(3, "Zones shown per side (nearest to price)", minval = 1, maxval = 20, group = G_DISP)
-float  maxDistAtr  = input.float(10.0, "Hide zones farther than × ATR from price", minval = 1.0, step = 1.0, group = G_DISP, tooltip = "The chart scales to fit everything drawn, so far-away zones squash the candles.")
-int    planNearest = input.int(1, "Trade plan for the nearest N zones per side", minval = 0, maxval = 20, group = G_DISP)
-bool   showPlan    = input.bool(true, "Show stop / target lines", group = G_DISP)
-bool   showLabels  = input.bool(true, "Show trade-plan labels", group = G_DISP)
-bool   showMarks   = input.bool(false, "Show trade markers (fills, TP / SL)", group = G_DISP)
+int    maxShown    = input.int(4, "Zones shown per side (nearest to price)", minval = 1, maxval = 10, group = G_DISP)
+float  maxDistAtr  = input.float(15.0, "Hide zones farther than × ATR from price", minval = 1.0, step = 1.0, group = G_DISP, tooltip = "The chart scales to fit everything drawn, so far-away zones squash the candles.")
+int    planNearest = input.int(1, "Stop / take-profit lines for the nearest N zones per side", minval = 0, maxval = 10, group = G_DISP)
+bool   showLabels  = input.bool(true, "Show plan labels on the chart", group = G_DISP)
+bool   showPlanTbl = input.bool(true, "Show the trade-plan table", group = G_DISP)
+bool   showMarks   = input.bool(false, "Show trade markers (fills, take ½, TP / SL)", group = G_DISP)
 bool   showTable   = input.bool(true, "Show scorecard", group = G_DISP)
 string lblSizeIn   = input.string("small", "Label size", options = ["tiny", "small", "normal"], group = G_DISP)
 
@@ -128,7 +129,7 @@ int    MAX_ZONES = 60
 // perfect = it meets every zone-shape rule and can become a zone on the chart.
 // Otherwise it is just a level other traders can see ("levels don't have to be
 // HQ, anything that looks like a level is a level"): it only joins the pool of
-// earlier zones that a later breakout can trap traders in.
+// earlier levels that a later breakout can trap traders in.
 type Candidate
     bool   perfect
     int    dir
@@ -148,7 +149,7 @@ type Candidate
     int    trapPrior
     string trapTxt   = ""
 
-// Every zone that formed, shown or not: the places where traders can get trapped.
+// Every level that formed, shown or not: the places where traders can get trapped.
 type Prior
     int    dir
     float  top
@@ -177,26 +178,27 @@ type Zone
     int    sTime
     float  entry
     float  stop
+    float  tp1
     float  target
     float  rr
     int    score
-    int    state = 0
+    bool   halfDone = false
+    int    state    = 0
 
 // ───────────────────────────── Timeframes & lookback ─────────────────────────────
+int  tfSec = timeframe.in_seconds()
+bool tfOk  = tfSec >= 300 and tfSec <= 86400
+
 f_autoTf(bool higher) =>
-    int    s   = timeframe.in_seconds()
-    string itf = s <= 300 ? "15" : s <= 1800 ? "60" : s <= 7200 ? "240" : s <= 14400 ? "D" : s <= 86400 ? "W" : "M"
-    string htf = s <= 300 ? "60" : s <= 1800 ? "D" : s <= 14400 ? "W" : s <= 86400 ? "M" : "3M"
+    string itf = tfSec <= 300 ? "30" : tfSec <= 900 ? "60" : tfSec <= 1800 ? "120" : tfSec <= 3600 ? "240" : tfSec <= 14400 ? "D" : "W"
+    string htf = tfSec <= 300 ? "240" : tfSec <= 1800 ? "D" : tfSec <= 14400 ? "W" : "M"
     higher ? htf : itf
 
 string htfTf = htfIn == "" ? f_autoTf(true) : htfIn
 string itfTf = itfIn == "" ? f_autoTf(false) : itfIn
 
-f_ageDays() =>
-    int s = timeframe.in_seconds()
-    s <= 900 ? 14 : s <= 3600 ? 60 : s <= 14400 ? 120 : s <= 86400 ? 240 : 730
-
-int maxAgeMs = f_ageDays() * 86400000
+int ageDays  = tfSec <= 300 ? 7 : tfSec <= 900 ? 14 : tfSec <= 1800 ? 30 : tfSec <= 3600 ? 60 : tfSec <= 14400 ? 120 : 240
+int maxAgeMs = ageDays * 86400000
 
 f_expired(int bornBar, int bornTime) =>
     ageMode == "Bars" ? bar_index - bornBar > ageBars : time - bornTime > maxAgeMs
@@ -283,6 +285,10 @@ f_actTxt(int dir, int act) =>
     string side = dir == 1 ? "BUY" : "SELL"
     act == 3 ? "STRONG " + side : act == 2 ? side : act == 1 ? side + " IF PROFIT MARGIN" : "WAIT"
 
+f_actShort(int dir, int act) =>
+    string side = dir == 1 ? "BUY" : "SELL"
+    act == 3 ? "STRONG " + side : act == 2 ? side : act == 1 ? side + " if margin" : "WAIT"
+
 // Target and R:R, from the fresh opposing zones right now.
 f_plan(Zone z, array<Zone> zs) =>
     float risk = math.abs(z.entry - z.stop)
@@ -297,6 +303,10 @@ f_plan(Zone z, array<Zone> zs) =>
     float tgt = na(opp) ? z.entry + z.dir * risk * fixedRR : z.entry + (opp - z.entry) * tgtPct / 100.0
     float rr  = risk > 0 ? math.abs(tgt - z.entry) / risk : 0.0
     [tgt, rr]
+
+// 1:1 price, where half the position comes off.
+f_tp1(Zone z) =>
+    z.entry + z.dir * math.abs(z.entry - z.stop)
 
 // Odds enhancers, max 13: freshness 3, profit zone 3, strength 2, time 2, curve 2, trend 1.
 f_score(Zone z, float rr) =>
@@ -331,6 +341,7 @@ var array<line>      gLines  = array.new<line>()
 var array<label>     gLabels = array.new<label>()
 
 var int   nWins   = 0
+var int   nFlat   = 0
 var int   nLosses = 0
 var float netR    = 0.0
 
@@ -338,6 +349,7 @@ bool evNewDemand  = false
 bool evNewSupply  = false
 bool evLongEntry  = false
 bool evShortEntry = false
+bool evTakeHalf   = false
 bool evTarget     = false
 bool evStop       = false
 
@@ -345,6 +357,7 @@ bool evStop       = false
 if barstate.isconfirmed and bar_index > maxBase + 3
     // 1) Fresh zones: the first touch uses the zone up. It fills a limit order
     //    if the table, R:R and score allow; either way the zone is gone.
+    //    Open trades: stop first (conservative), then take ½ at 1:1, then target.
     if active.size() > 0
         for i = active.size() - 1 to 0
             Zone z        = active.get(i)
@@ -358,6 +371,7 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                     [ok, act, why] = f_decide(z, rr, sc)
                     if ok
                         z.state  := 1
+                        z.tp1    := f_tp1(z)
                         z.target := tgt
                         z.rr     := rr
                         z.score  := sc
@@ -365,10 +379,11 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                             evLongEntry := true
                         else
                             evShortEntry := true
+                        string plan = "Entry " + f_px(z.entry) + " | stop " + f_px(z.stop) + (scaleOut ? " | take ½ at " + f_px(z.tp1) : "") + " | target " + f_px(tgt) + " (" + str.tostring(rr, "0.0") + "R)"
                         if showMarks
-                            label.new(bar_index, z.entry, z.dir == 1 ? "BUY" : "SELL", style = z.dir == 1 ? label.style_label_up : label.style_label_down, color = zc, textcolor = color.white, size = size.tiny, tooltip = f_actTxt(z.dir, act) + "\nEntry " + f_px(z.entry) + "\nStop " + f_px(z.stop) + "\nTarget " + f_px(tgt) + "\nR:R " + str.tostring(rr, "0.0") + "  ·  score " + str.tostring(sc) + "/13\n\n" + scTip)
-                        alert(syminfo.ticker + " " + f_actTxt(z.dir, act) + " filled at " + f_px(z.entry) + " | stop " + f_px(z.stop) + " | target " + f_px(tgt) + " | R:R " + str.tostring(rr, "0.0") + " | score " + str.tostring(sc) + "/13", alert.freq_once_per_bar_close)
-                        // Conservative: a bar that fills the order and hits the stop is a loss.
+                            label.new(bar_index, z.entry, z.dir == 1 ? "BUY" : "SELL", style = z.dir == 1 ? label.style_label_up : label.style_label_down, color = zc, textcolor = color.white, size = size.tiny, tooltip = f_actTxt(z.dir, act) + "\n" + plan + "\nScore " + str.tostring(sc) + "/13\n\n" + scTip)
+                        alert(syminfo.ticker + " " + f_actTxt(z.dir, act) + " filled. " + plan + " | score " + str.tostring(sc) + "/13", alert.freq_once_per_bar_close)
+                        // Conservative: a bar that fills the order and hits the stop is a full loss.
                         bool stopSameBar = z.dir == 1 ? low <= z.stop : high >= z.stop
                         if stopSameBar
                             z.state  := 3
@@ -379,34 +394,46 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                     finished := true
             else if z.state == 1
                 bool stopHit = z.dir == 1 ? low <= z.stop : high >= z.stop
+                bool tp1Hit  = scaleOut and not z.halfDone and (z.dir == 1 ? high >= z.tp1 : low <= z.tp1)
                 bool tgtHit  = z.dir == 1 ? high >= z.target : low <= z.target
                 if stopHit
                     z.state  := 3
                     finished := true
-                else if tgtHit
-                    z.state  := 2
-                    finished := true
-
+                else
+                    if tp1Hit
+                        z.halfDone := true
+                        evTakeHalf := true
+                        alert(syminfo.ticker + " " + (z.dir == 1 ? "LONG" : "SHORT") + ": take ½ profit at " + f_px(z.tp1) + " (1R). Rest: stop " + f_px(z.stop) + ", target " + f_px(z.target), alert.freq_once_per_bar_close)
+                        if showMarks
+                            label.new(bar_index, z.tp1, "½ +1R", style = z.dir == 1 ? label.style_label_down : label.style_label_up, color = color.new(targetCol, 30), textcolor = color.white, size = size.tiny)
+                    if tgtHit
+                        z.state  := 2
+                        finished := true
             if finished
                 if z.state == 2 or z.state == 3
-                    bool win = z.state == 2
+                    bool  win = z.state == 2
+                    // With ½ taken at 1:1: target = 0.5 + 0.5 x R:R, stop after ½ = 0, stop before ½ = -1.
+                    float res = win ? (z.halfDone ? 0.5 + 0.5 * z.rr : z.rr) : (z.halfDone ? 0.0 : -1.0)
+                    netR += res
+                    if res > EPS
+                        nWins += 1
+                    else if res < -EPS
+                        nLosses += 1
+                    else
+                        nFlat += 1
                     if win
-                        nWins    += 1
-                        netR     += z.rr
                         evTarget := true
                     else
-                        nLosses  += 1
-                        netR     -= 1.0
-                        evStop   := true
-                    alert(syminfo.ticker + " " + (z.dir == 1 ? "LONG" : "SHORT") + (win ? " target hit at " + f_px(z.target) + " (+" + str.tostring(z.rr, "0.0") + "R)" : " stopped out at " + f_px(z.stop) + " (-1R)"), alert.freq_once_per_bar_close)
+                        evStop := true
+                    string resTxt = (res >= 0 ? "+" : "") + str.tostring(res, "0.0") + "R"
+                    alert(syminfo.ticker + " " + (z.dir == 1 ? "LONG" : "SHORT") + (win ? " target hit at " + f_px(z.target) : " stopped out at " + f_px(z.stop)) + " (" + resTxt + ")", alert.freq_once_per_bar_close)
                     if showMarks
                         bool exitAbove = (z.dir == 1 and win) or (z.dir == -1 and not win)
-                        label.new(bar_index, win ? z.target : z.stop, win ? "TP +" + str.tostring(z.rr, "0.0") + "R" : "SL -1R", style = exitAbove ? label.style_label_down : label.style_label_up, color = win ? color.new(#089981, 0) : color.new(#f23645, 0), textcolor = color.white, size = size.tiny)
+                        label.new(bar_index, win ? z.target : z.stop, (win ? "TP " : "SL ") + resTxt, style = exitAbove ? label.style_label_down : label.style_label_up, color = win ? color.new(#089981, 0) : color.new(#f23645, 0), textcolor = color.white, size = size.tiny)
                 active.remove(i)
-
     // 2) This bar is a leg candle leaving a 1-6 candle base. Every such level goes
-    //    into the pool of earlier zones; only a perfect one (2-5 candle base, WOW
-    //    leg-out, tight, wicks the right way) can become a zone on the chart.
+    //    into the pool of earlier levels; only a perfect one (2-5 candle base, WOW
+    //    leg-out, tight) can become a zone on the chart.
     //    A gap counts as part of the leg-out candle, so measure from the prior close.
     float pc      = close[1]
     float effHi   = math.max(high, pc)
@@ -471,7 +498,6 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                 float  need = math.max(departMult * height, departAtr * atrRef)
                 string pat  = dir == 1 ? (legInDir == 1 ? "RBR" : "DBR") : (legInDir == 1 ? "RBD" : "DBD")
                 cands.push(Candidate.new(perfect = perfectOk, dir = dir, proximal = prox, distal = dist, startBar = bar_index - b, baseBars = b, legOutBar = bar_index, pattern = pat, legRatio = legRatio, buildBars = build, breakLevel = prox + dir * need, atrRef = atrRef))
-
     // 3) Candidates: a level joins the pool once price has moved away far enough.
     //    A perfect zone is confirmed once it has also broken an earlier opposite
     //    level in fewer candles than that level took to build.
@@ -485,7 +511,7 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                 cands.remove(i)
             else
                 // a) Departure: far enough from the base. From here on it is a level
-                //    other traders can see, so it joins the pool of earlier zones.
+                //    other traders can see, so it joins the pool of earlier levels.
                 if not c.departed and (c.dir == 1 ? close >= c.breakLevel : close <= c.breakLevel)
                     c.departed := true
                     pool.push(Prior.new(dir = c.dir, top = math.max(c.proximal, c.distal), bottom = math.min(c.proximal, c.distal), formedBar = c.legOutBar, formedTime = time, baseBars = c.baseBars, buildBars = c.buildBars, pattern = c.pattern))
@@ -499,7 +525,7 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                         bool ahead = c.dir == 1 ? p.top > c.proximal : p.bottom < c.proximal
                         bool broke = c.dir == 1 ? close > p.top : close < p.bottom
                         if older and ahead and broke
-                            // Candles this move spent inside the earlier zone, base to now.
+                            // Candles this move spent inside the earlier level, base to now.
                             int cross = 0
                             for k = 0 to bar_index - c.startBar
                                 if high[k] >= p.bottom and low[k] <= p.top
@@ -541,8 +567,7 @@ if barstate.isconfirmed and bar_index > maxBase + 3
                                 break
                 else if c.perfect and elapsed >= maxLegOutBars
                     cands.remove(i)
-
-    // 4) Earlier zones price has closed through are spent (nobody left to trap);
+    // 4) Earlier levels price has closed through are spent (nobody left to trap);
     //    old ones age out.
     if pool.size() > 0
         for i = pool.size() - 1 to 0
@@ -556,6 +581,12 @@ if barstate.isconfirmed and bar_index > maxBase + 3
 // ───────────────────────────── Drawing (last bar only) ─────────────────────────────
 // Everything is redrawn from scratch on the last bar: only the nearest fresh
 // zones within reach of price, so the chart never has to zoom out for them.
+int planRows = 2 + 2 * maxShown
+var table planTbl = table.new(position.bottom_right, 7, planRows, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 70), border_width = 1)
+
+f_cell(table t, int col, int row, string txt, color c) =>
+    table.cell(t, col, row, txt, text_color = c, text_size = size.small, text_halign = col == 0 ? text.align_left : text.align_right)
+
 if barstate.islast
     for bx in gBoxes
         bx.delete()
@@ -567,7 +598,11 @@ if barstate.islast
     gLines.clear()
     gLabels.clear()
     float reach = maxDistAtr * nz(atr, atrRef)
-    for z in active
+    // Pass 1: rank fresh zones on each side by distance from price.
+    array<int> ranks = array.new<int>(active.size(), -1)
+    int nShowD = 0
+    int nShowS = 0
+    for [idx, z] in active
         if z.state == 0
             float myDist = math.abs(close - z.entry)
             if myDist <= reach
@@ -575,27 +610,66 @@ if barstate.islast
                 for o in active
                     if o.state == 0 and o.dir == z.dir and math.abs(close - o.entry) < myDist
                         rank += 1
-                if rank < maxShown
-                    color  zc    = z.dir == 1 ? demandCol : supplyCol
-                    string bxTxt = z.pattern + (z.trapTxt != "" ? " · broke " + z.trapTxt + " in " + str.tostring(z.trapCross) + " vs " + str.tostring(z.trapPrior) + " candles" : " · base " + str.tostring(z.baseBars))
-                    gBoxes.push(box.new(z.startBar, math.max(z.proximal, z.distal), bar_index + 3, math.min(z.proximal, z.distal), border_color = color.new(zc, 35), bgcolor = color.new(zc, zoneTransp), text = bxTxt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center))
-                    if rank < planNearest
-                        [pTgt, pRR]       = f_plan(z, active)
-                        [pSc, pTip]       = f_score(z, pRR)
-                        [pOk, pAct, pWhy] = f_decide(z, pRR, pSc)
-                        color lc = pOk ? zc : color.gray
-                        if showPlan
-                            gLines.push(line.new(z.createdBar, z.stop, bar_index + 3, z.stop, color = pOk ? stopCol : color.gray, style = line.style_dotted, width = 1))
-                            // A target far off-screen would squash the candles, so it stays in the label only.
-                            if math.abs(pTgt - close) <= reach
-                                gLines.push(line.new(z.createdBar, pTgt, bar_index + 3, pTgt, color = pOk ? targetCol : color.gray, style = line.style_dashed, width = 1))
-                        if showLabels
-                            string status = pOk ? "fresh · " + (z.dir == 1 ? "buy" : "sell") + " limit at entry" : "no trade: " + pWhy
-                            string txt    = f_actTxt(z.dir, pAct) + " · " + z.pattern + " · score " + str.tostring(pSc) + "/13" + "\nEntry   " + f_px(z.entry) + "\nStop    " + f_px(z.stop) + "\nTarget  " + f_px(pTgt) + "  (" + str.tostring(pRR, "0.0") + "R)" + "\n" + status
-                            gLabels.push(label.new(bar_index + 4, z.entry, txt, color = color.new(lc, 15), textcolor = color.white, style = label.style_label_left, size = lblSz, textalign = text.align_left, tooltip = pTip))
+                if rank < maxShown and (z.dir == 1 ? nShowD : nShowS) < maxShown
+                    ranks.set(idx, rank)
+                    if z.dir == 1
+                        nShowD += 1
+                    else
+                        nShowS += 1
+    // Plan table: supply zones on top (farthest first), price, then demand zones.
+    if showPlanTbl
+        planTbl.clear(0, 0, 6, planRows - 1)
+        f_cell(planTbl, 0, 0, "Zone", color.silver)
+        f_cell(planTbl, 1, 0, "Action", color.silver)
+        f_cell(planTbl, 2, 0, "Entry", color.silver)
+        f_cell(planTbl, 3, 0, "Stop", color.silver)
+        f_cell(planTbl, 4, 0, "Take ½ (1R)", color.silver)
+        f_cell(planTbl, 5, 0, "Target", color.silver)
+        f_cell(planTbl, 6, 0, "R:R", color.silver)
+        f_cell(planTbl, 0, nShowS + 1, "Price now", color.white)
+        f_cell(planTbl, 2, nShowS + 1, f_px(close), color.white)
+        if nShowD + nShowS == 0
+            f_cell(planTbl, 0, nShowS + 2, "No fresh zones within reach", color.gray)
+    // Pass 2: draw each shown zone with its plan.
+    for [idx, z] in active
+        int rank = ranks.get(idx)
+        if rank >= 0
+            [pTgt, pRR]       = f_plan(z, active)
+            [pSc, pTip]       = f_score(z, pRR)
+            [pOk, pAct, pWhy] = f_decide(z, pRR, pSc)
+            float  tp1    = f_tp1(z)
+            color  zc     = z.dir == 1 ? demandCol : supplyCol
+            color  lc     = pOk ? zc : color.gray
+            string side   = z.dir == 1 ? "BUY" : "SELL"
+            string bxTxt  = z.pattern + (z.trapTxt != "" ? " · broke " + z.trapTxt + " in " + str.tostring(z.trapCross) + " vs " + str.tostring(z.trapPrior) + " candles" : " · base " + str.tostring(z.baseBars))
+            string planTx = "Entry    " + f_px(z.entry) + "  (" + (z.dir == 1 ? "buy" : "sell") + " limit)" + "\nStop     " + f_px(z.stop) + (scaleOut ? "\nTake ½   " + f_px(tp1) + "  (1R)" : "") + "\nTarget   " + f_px(pTgt) + "  (" + str.tostring(pRR, "0.0") + "R)"
+            string fullTx = f_actTxt(z.dir, pAct) + " · " + z.pattern + " · score " + str.tostring(pSc) + "/13\n" + planTx + (pOk ? "" : "\nno trade: " + pWhy)
+            gBoxes.push(box.new(z.startBar, math.max(z.proximal, z.distal), bar_index + 3, math.min(z.proximal, z.distal), border_color = color.new(zc, 35), bgcolor = color.new(zc, zoneTransp), text = bxTxt, text_size = size.tiny, text_color = color.new(zc, 10), text_halign = text.align_left, text_valign = text.align_center))
+            if rank < planNearest
+                // Stop, take-½ and target lines for the nearest zones. A target far
+                // off-screen would squash the candles, so it stays in the label only.
+                gLines.push(line.new(z.createdBar, z.stop, bar_index + 3, z.stop, color = pOk ? stopCol : color.gray, style = line.style_dotted, width = 2))
+                if scaleOut
+                    gLines.push(line.new(z.createdBar, tp1, bar_index + 3, tp1, color = pOk ? color.new(targetCol, 40) : color.gray, style = line.style_dotted, width = 1))
+                if math.abs(pTgt - close) <= reach
+                    gLines.push(line.new(z.createdBar, pTgt, bar_index + 3, pTgt, color = pOk ? targetCol : color.gray, style = line.style_dashed, width = 2))
+                if showLabels
+                    gLabels.push(label.new(bar_index + 4, z.entry, fullTx, color = color.new(lc, 15), textcolor = color.white, style = label.style_label_left, size = lblSz, textalign = text.align_left, tooltip = pTip))
+            else if showLabels
+                string tagTx = side + " " + f_px(z.entry) + " · SL " + f_px(z.stop) + (scaleOut ? " · ½ " + f_px(tp1) : "") + " · TP " + f_px(pTgt)
+                gLabels.push(label.new(bar_index + 4, z.entry, tagTx, color = color.new(lc, 35), textcolor = color.white, style = label.style_label_left, size = size.tiny, textalign = text.align_left, tooltip = fullTx + "\n\n" + pTip))
+            if showPlanTbl
+                int row = z.dir == -1 ? nShowS - rank : nShowS + 2 + rank
+                f_cell(planTbl, 0, row, (z.dir == 1 ? "Demand " : "Supply ") + z.pattern, zc)
+                f_cell(planTbl, 1, row, f_actShort(z.dir, pAct), pOk ? zc : color.gray)
+                f_cell(planTbl, 2, row, f_px(z.entry), color.white)
+                f_cell(planTbl, 3, row, f_px(z.stop), stopCol)
+                f_cell(planTbl, 4, row, scaleOut ? f_px(tp1) : "–", color.new(targetCol, 20))
+                f_cell(planTbl, 5, row, f_px(pTgt), targetCol)
+                f_cell(planTbl, 6, row, str.tostring(pRR, "0.0"), pRR >= minRR - EPS ? color.white : color.gray)
 
 // ───────────────────────────── Scorecard ─────────────────────────────
-var table scoreTbl = table.new(position.top_right, 2, 9, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 70), border_width = 1)
+var table scoreTbl = table.new(position.top_right, 2, 10, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 70), border_width = 1)
 
 f_row(table t, int row, string k, string v, color vc) =>
     table.cell(t, 0, row, k, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
@@ -605,7 +679,7 @@ f_trendClr(int t) =>
     t == 1 ? demandCol : t == -1 ? supplyCol : color.gray
 
 if showTable and barstate.islast
-    int nTrades = nWins + nLosses
+    int nTrades = nWins + nFlat + nLosses
     int nDem    = 0
     int nSup    = 0
     int nOpen   = 0
@@ -617,20 +691,22 @@ if showTable and barstate.islast
                 nSup += 1
         else if z.state == 1
             nOpen += 1
-    f_row(scoreTbl, 0, "Trend (HTF " + htfTf + ")", f_trendTxt(htfTrend), f_trendClr(htfTrend))
-    f_row(scoreTbl, 1, "Momentum (ITF " + itfTf + ")", f_trendTxt(itfTrend), f_trendClr(itfTrend))
-    f_row(scoreTbl, 2, "Curve location", f_bandTxt(f_curveBand(close)), color.white)
-    f_row(scoreTbl, 3, "Fresh demand / supply", str.tostring(nDem) + " / " + str.tostring(nSup), color.white)
-    f_row(scoreTbl, 4, "Open trades", str.tostring(nOpen), color.white)
-    f_row(scoreTbl, 5, "Closed trades (W / L)", str.tostring(nTrades) + "  (" + str.tostring(nWins) + " / " + str.tostring(nLosses) + ")", color.white)
-    f_row(scoreTbl, 6, "Win rate", nTrades > 0 ? str.tostring(100.0 * nWins / nTrades, "0.0") + "%" : "–", color.white)
-    f_row(scoreTbl, 7, "Net result", (netR >= 0 ? "+" : "") + str.tostring(netR, "0.0") + "R", netR >= 0 ? demandCol : supplyCol)
-    f_row(scoreTbl, 8, "Avg per trade", nTrades > 0 ? (netR >= 0 ? "+" : "") + str.tostring(netR / nTrades, "0.00") + "R" : "–", color.white)
+    f_row(scoreTbl, 0, "Chart timeframe", timeframe.period + (tfOk ? "" : "  (built for 5 min to daily)"), tfOk ? color.white : stopCol)
+    f_row(scoreTbl, 1, "Trend (HTF " + htfTf + ")", f_trendTxt(htfTrend), f_trendClr(htfTrend))
+    f_row(scoreTbl, 2, "Momentum (ITF " + itfTf + ")", f_trendTxt(itfTrend), f_trendClr(itfTrend))
+    f_row(scoreTbl, 3, "Curve location", f_bandTxt(f_curveBand(close)), color.white)
+    f_row(scoreTbl, 4, "Fresh demand / supply", str.tostring(nDem) + " / " + str.tostring(nSup), color.white)
+    f_row(scoreTbl, 5, "Open trades", str.tostring(nOpen), color.white)
+    f_row(scoreTbl, 6, "Closed (win / even / loss)", str.tostring(nWins) + " / " + str.tostring(nFlat) + " / " + str.tostring(nLosses), color.white)
+    f_row(scoreTbl, 7, "Win rate", nTrades > 0 ? str.tostring(100.0 * nWins / nTrades, "0.0") + "%" : "–", color.white)
+    f_row(scoreTbl, 8, "Net result", (netR >= 0 ? "+" : "") + str.tostring(netR, "0.0") + "R", netR >= 0 ? demandCol : supplyCol)
+    f_row(scoreTbl, 9, "Avg per trade", nTrades > 0 ? (netR >= 0 ? "+" : "") + str.tostring(netR / nTrades, "0.00") + "R" : "–", color.white)
 
 // ───────────────────────────── Alerts ─────────────────────────────
 alertcondition(evNewDemand, "New demand zone", "New demand zone on {{ticker}} ({{interval}})")
 alertcondition(evNewSupply, "New supply zone", "New supply zone on {{ticker}} ({{interval}})")
 alertcondition(evLongEntry, "Long entry filled", "Long entry filled at a demand zone on {{ticker}} ({{interval}})")
 alertcondition(evShortEntry, "Short entry filled", "Short entry filled at a supply zone on {{ticker}} ({{interval}})")
+alertcondition(evTakeHalf, "Take ½ profit (1:1)", "Take half profit at 1:1 on {{ticker}} ({{interval}})")
 alertcondition(evTarget, "Target hit", "Target hit on {{ticker}} ({{interval}})")
 alertcondition(evStop, "Stop hit", "Stop hit on {{ticker}} ({{interval}})")
